@@ -1,0 +1,75 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Company {
+  id        String     @id
+  settings  Json
+  users     User[]
+  customers Customer[]
+  records   Record[]
+
+  @@map("companies")
+}
+
+model User {
+  id        String     @id
+  company   String
+  workspace Company    @relation(fields: [company], references: [id])
+  email     String     @unique
+  name      String
+  role      String
+  hash      String
+  active    Boolean?   @default(true)
+  sessions  Session[]
+  customers Customer[]
+  records   Record[]
+
+  @@map("users")
+}
+
+model Session {
+  token   String   @id
+  uid     String
+  user    User     @relation(fields: [uid], references: [id])
+  expires DateTime @db.Timestamptz(6)
+
+  @@map("sessions")
+}
+
+model Customer {
+  id        String   @id
+  company   String
+  workspace Company  @relation(fields: [company], references: [id])
+  owner     String?
+  assigned  User?    @relation(fields: [owner], references: [id])
+  phone     String
+  data      Json
+  created   DateTime @default(now()) @db.Timestamptz(6)
+  archived  Boolean? @default(false)
+  records   Record[]
+
+  @@unique([company, phone])
+  @@index([company, owner], map: "customer_owner")
+  @@map("customers")
+}
+
+model Record {
+  id        String    @id
+  company   String
+  workspace Company   @relation(fields: [company], references: [id])
+  kind      String
+  customer  String?
+  lead      Customer? @relation(fields: [customer], references: [id])
+  author    String?
+  user      User?     @relation(fields: [author], references: [id])
+  data      Json
+  created   DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([company, kind, customer], map: "record_lookup")
+  @@map("records")
+}
