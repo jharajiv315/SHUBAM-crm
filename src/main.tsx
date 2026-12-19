@@ -577,10 +577,11 @@ function App() {
           </div>
         </header>
         <main tabIndex={-1} id="content">
-          <Screen
-            key={page + route[1]}
-            {...{ db, page, detail: route[1], editSet, refresh, tell }}
-          />
+          <div key={page + route[1]} className="pageReveal">
+            <Screen
+              {...{ db, page, detail: route[1], editSet, refresh, tell }}
+            />
+          </div>
         </main>
       </div>
       {toast && (
