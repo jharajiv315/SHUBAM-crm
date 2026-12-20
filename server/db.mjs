@@ -1,14 +1,15 @@
-﻿import { PGlite } from "@electric-sql/pglite";
+import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { readFile, mkdir } from "node:fs/promises";
 import { randomUUID, randomBytes, scryptSync } from "node:crypto";
 export const id = randomUUID;
 export const hash = (pw, s = randomBytes(16).toString("hex")) =>
   s + ":" + scryptSync(pw, s, 64).toString("hex");
-await mkdir(".data", { recursive: true });
-const embedded = process.env.DATABASE_URL
-  ? null
-  : new PGlite(process.env.DATA_DIR || ".data/postgres");
+const dataDir =
+  process.env.DATA_DIR ||
+  (process.env.VERCEL ? "/tmp/subhak-pg" : ".data/postgres");
+if (!process.env.DATABASE_URL) await mkdir(dataDir, { recursive: true });
+const embedded = process.env.DATABASE_URL ? null : new PGlite(dataDir);
 const prisma = embedded
   ? null
   : new (await import("@prisma/client")).PrismaClient({

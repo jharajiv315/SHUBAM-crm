@@ -87,7 +87,16 @@ export async function api(path: string, body?: unknown) {
           body: JSON.stringify(body),
         },
   );
-  const d = await r.json();
+  const text = await r.text();
+  let d: any = {};
+  try {
+    d = text ? JSON.parse(text) : {};
+  } catch {
+    throw Object.assign(
+      Error(r.ok ? "Invalid server response." : `Server error (${r.status}).`),
+      { status: r.status },
+    );
+  }
   if (!r.ok)
     throw Object.assign(Error(d.error || "Request failed"), {
       status: r.status,
