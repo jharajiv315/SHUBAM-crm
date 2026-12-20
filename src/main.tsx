@@ -2266,17 +2266,17 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
         })}
       />
     );
-  } else if (page === "Message usage" || page === "Campaign analytics") {
-    const campaigns = of("Campaign").filter(
-        (r) => Date.parse(r.created) >= Date.now() - days * 86400000,
-      ),
-      day = new Date().toLocaleDateString("en-CA", {
-        timeZone: "Asia/Kolkata",
-      }),
-      used = of("Campaign")
-        .filter((r) => r.day === day)
-        .reduce((n, r) => n + (r.delivered || 0), 0),
-      total = campaigns.reduce((n, r) => n + (r.delivered || 0), 0);
+  } else if (page === "Campaign analytics") {
+    const cutoff = Date.now() - days * 86400000,
+      campaigns = of("Campaign").filter((r) => Date.parse(r.created) >= cutoff),
+      total = campaigns.reduce((n, r) => n + (r.delivered || 0), 0),
+      excluded = campaigns.reduce((n, r) => n + (r.excluded || 0), 0),
+      avgAudience = campaigns.length
+        ? Math.round(
+            campaigns.reduce((n, r) => n + r.recipients.length, 0) /
+              campaigns.length,
+          )
+        : 0;
     actions = (
       <select
         aria-label="Reporting period"
@@ -2290,46 +2290,42 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
         ))}
       </select>
     );
-    subtitle = "Local simulation · External delivery and billing are disabled.";
+    subtitle =
+      "Outreach reach, consent eligibility, and micro-market distribution across campaigns.";
     content = (
       <>
-        {used >= db.settings.warning && (
-          <p role="alert" className="alertBanner">
-            Daily campaign usage has reached {used} of {db.settings.cap}{" "}
-            deliveries.
-          </p>
-        )}
         {metric([
           ["Campaigns", campaigns.length],
-          ["Simulated deliveries", total],
-          [
-            "Excluded contacts",
-            campaigns.reduce((n, r) => n + (r.excluded || 0), 0),
-          ],
-          ["Daily cap", db.settings.cap],
+          ["Delivered (demo)", total],
+          ["Excluded (no consent)", excluded],
+          ["Avg. audience", avgAudience],
         ])}
         {section(
-          "Campaign history",
+          "Campaign performance",
           <Table
             heads={[
               "Campaign",
+              "Template",
               "Status",
               "Eligible",
+              "Excluded",
               "Delivered (demo)",
               "Date",
             ]}
-            numeric={[2, 3]}
+            numeric={[3, 4, 5]}
             rows={campaigns.map((r) => [
               r.name,
+              of("Template").find((t) => t.id === r.template)?.name || "—",
               status(r.status),
               r.recipients.length,
+              r.excluded || 0,
               r.delivered || 0,
               date(r.created),
             ])}
           />,
         )}
-        {page === "Campaign analytics" &&
-          section(
+        <div className="splitEqual">
+          {section(
             "Delivered audience by location",
             <Bars
               rows={Object.entries(
@@ -2346,35 +2342,135 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
               )}
             />,
           )}
-        {page === "Message usage" && (
-          <div className="splitEqual">
-            {section(
-              "Message categories",
-              <Table
-                heads={["Category", "Local messages"]}
-                numeric={[1]}
-                rows={[
-                  [
-                    "Customer service",
-                    of("Message").filter((r) => r.direction === "Outbound")
-                      .length,
+          {section(
+            "Campaigns by status",
+            <Bars rows={Object.entries(countBy(campaigns, "status"))} />,
+          )}
+        </div>
+      </>
+    );
+  } else if (page === "Message usage") {
+    const cutoff = Date.now() - days * 86400000,
+      campaigns = of("Campaign").filter((r) => Date.parse(r.created) >= cutoff),
+      msgs = of("Message").filter((r) => Date.parse(r.created) >= cutoff),
+      outboundMsgs = msgs.filter((r) => r.direction === "Outbound").length,
+      inboundMsgs = msgs.filter((r) => r.direction === "Inbound").length,
+      aiPreviews = of("AI preview").filter(
+        (r) => Date.parse(r.created) >= cutoff,
+      ).length,
+      day = new Date().toLocaleDateString("en-CA", {
+        timeZone: "Asia/Kolkata",
+      }),
+      used = of("Campaign")
+        .filter((r) => r.day === day)
+        .reduce((n, r) => n + (r.delivered || 0), 0),
+      broadcastTotal = campaigns.reduce((n, r) => n + (r.delivered || 0), 0),
+      quotaPct = Math.min(100, Math.round((used / db.settings.cap) * 100));
+    actions = (
+      <select
+        aria-label="Reporting period"
+        value={days}
+        onChange={(e) => range(+e.target.value)}
+      >
+        {[7, 30, 90, 365].map((n) => (
+          <option value={n} key={n}>
+            Last {n} days
+          </option>
+        ))}
+      </select>
+    );
+    subtitle =
+      "Daily quota consumption, 1-to-1 vs broadcast volume, and cost governance (local simulation).";
+    content = (
+      <>
+        {used >= db.settings.warning && (
+          <p role="alert" className="alertBanner">
+            Daily campaign usage has reached {used} of {db.settings.cap}{" "}
+            deliveries.
+          </p>
+        )}
+        {metric([
+          ["Today's broadcast usage", `${used} / ${db.settings.cap}`],
+          ["Remaining daily quota", Math.max(0, db.settings.cap - used)],
+          ["1-to-1 messages", msgs.length],
+          ["AI previews", aiPreviews],
+        ])}
+        {section(
+          "Daily broadcast quota",
+          <div className="bars">
+            <div className="barRow">
+              <span>Today ({quotaPct}%)</span>
+              <div className="barTrack" aria-hidden="true">
+                <div className="barFill" style={{ width: quotaPct + "%" }} />
+              </div>
+              <b>{used}</b>
+            </div>
+            <p className="summary">
+              Warning threshold: {db.settings.warning} · Daily cap:{" "}
+              {db.settings.cap} deliveries
+            </p>
+          </div>,
+        )}
+        <div className="splitEqual">
+          {section(
+            "Message volume by channel",
+            <Bars
+              rows={[
+                ["Outbound replies", outboundMsgs],
+                ["Inbound enquiries", inboundMsgs],
+                ["Campaign broadcasts", broadcastTotal],
+                ["AI previews", aiPreviews],
+              ]}
+            />,
+          )}
+          {section(
+            "Cost & governance",
+            <dl>
+              {[
+                ["Meta messaging", "No charge in demo"],
+                ["CRM software", "Local workspace"],
+                ["AI usage", "No charge in demo"],
+                ["Warning threshold", db.settings.warning + " / day"],
+                ["Daily cap", db.settings.cap + " / day"],
+              ].map(([k, v]) => (
+                <div key={k}>
+                  <dt>{k}</dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+            </dl>,
+          )}
+        </div>
+        {section(
+          "Recent messaging activity",
+          <Table
+            heads={["When", "Channel", "Recipient / Campaign", "Direction"]}
+            rows={[
+              ...msgs.map((m) => ({
+                t: m.created,
+                row: [
+                  when(m.created),
+                  "1-to-1 WhatsApp",
+                  customer(m.customer)?.name || "Customer",
+                  status(m.direction),
+                ],
+              })),
+              ...campaigns
+                .filter((r) => r.delivered)
+                .map((r) => ({
+                  t: r.created,
+                  row: [
+                    when(r.created),
+                    "Broadcast",
+                    `${r.name} (${r.delivered})`,
+                    status("Simulated delivery"),
                   ],
-                  ["Campaign delivery", total],
-                ]}
-              />,
-            )}
-            {section(
-              "Cost breakdown",
-              <dl>
-                {["Meta messaging", "CRM software", "AI usage"].map((k) => (
-                  <div key={k}>
-                    <dt>{k}</dt>
-                    <dd>No charge in demo</dd>
-                  </div>
-                ))}
-              </dl>,
-            )}
-          </div>
+                })),
+            ]
+              .sort((a, b) => b.t.localeCompare(a.t))
+              .slice(0, 12)
+              .map((x) => x.row)}
+          />,
         )}
       </>
     );
