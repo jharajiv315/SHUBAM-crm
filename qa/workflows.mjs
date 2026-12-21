@@ -153,7 +153,76 @@ export async function verifyWorkflows({
   await page.getByRole("button", { name: "Open menu" }).waitFor();
   await page.reload();
   await page.getByRole("heading", { name: "Customers", exact: true }).waitFor();
+
+  // Security isolation: Employee A (u1) cannot access Employee B (u2) leads or conversations
+  const otherLead = previous.customers.find((c) => c.owner === "u2");
+  assert(otherLead);
+  assert.equal(
+    (
+      await post(e, "Message", {
+        customer: otherLead.id,
+        values: { name: "Cross-employee attempt" },
+      })
+    ).status(),
+    404,
+  );
+  assert.equal(
+    (
+      await post(e, "handover", {
+        customer: otherLead.id,
+        values: { human: true },
+      })
+    ).status(),
+    404,
+  );
+
+  // Attachment validation: reject unsupported MIME type
+  assert.equal(
+    (
+      await post(e, "Message", {
+        customer: lead.id,
+        values: {
+          name: "Bad attachment",
+          attachment: {
+            name: "test.html",
+            type: "text/html",
+            data: "data:text/html;base64,PGgxPmhpPC9oMT4=",
+          },
+        },
+      })
+    ).status(),
+    400,
+  );
+
+  // 10-employee ceiling enforcement
+  const currentEmployees = (await state(admin)).staff.filter(
+    (s) => s.role === "Employee",
+  ).length;
+  for (let i = currentEmployees; i < 10; i++) {
+    await assertSaved(
+      post(admin, "employee", {
+        values: {
+          name: `Extra colleague ${i}`,
+          email: `extra${i}@subhak.example`,
+          password: pw,
+        },
+      }),
+    );
+  }
+  assert.equal(
+    (
+      await post(admin, "employee", {
+        values: {
+          name: "Eleventh colleague",
+          email: "eleventh@subhak.example",
+          password: pw,
+        },
+      })
+    ).status(),
+    409,
+  );
+
   console.log(
-    "Employee lifecycle, property archive, inbox handover, follow-up completion, campaign permissions, CSV field mapping, mobile menu and session refresh passed.",
+    "Employee lifecycle, 10-employee limit, cross-employee isolation, attachment validation, property archive, inbox handover, follow-up completion, campaign permissions, CSV field mapping, mobile menu and session refresh passed.",
   );
 }

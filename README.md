@@ -56,11 +56,14 @@ The test suite builds the application, starts an isolated server on port 4197 wi
 
 Available properties receive up to 30 points for fitting the maximum budget, 25 for location, 15 for bedroom count, 10 for property type, 10 for possession and 10 for amenities. Budget is inclusive. Location, type and possession use case-insensitive equality. Amenity points are proportional to requested amenities present. Missing information receives zero for that factor, with no redistribution. The displayed result includes the score and each factor. Administrators can change weights only if they total 100.
 
-## Design and review
+## Documentation
 
-The written brief supplied the emerald palette, editorial typography and screen requirements. Dashboard values and reports come from saved records. Property photographs are illustrative Unsplash images, reused across fictional listings. The local filenames preserve the original images.unsplash.com photo identifiers.
+- [Phase 1 Audit & Checklist](docs/PHASE_1_CHECKLIST.md)
+- [Supabase, Storage & Free Deployment Guide](docs/SUPABASE_AND_DEPLOYMENT.md)
+- [API Reference](docs/API.md)
+- [Screen Coverage & Limitations](qa/SCREENS.md)
 
-See [screen coverage and limitations](qa/SCREENS.md). The source dashboard reference image was unavailable. Mobbin denied the reference search because the connected account requires a paid plan.
+The written brief supplied the emerald palette, editorial typography and screen requirements. Dashboard values and reports come from saved records. Property photographs are illustrative Unsplash images, reused across fictional listings. The local filenames preserve the original images.unsplash.com photo identifiers. The source dashboard reference image was unavailable.
 
 ## Phase 2
 

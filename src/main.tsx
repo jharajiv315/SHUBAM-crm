@@ -1760,7 +1760,10 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
                   >
                     {m.name}
                     {m.attachment && (
-                      <a download={m.attachment.name} href={m.attachment.data}>
+                      <a
+                        download={m.attachment.name}
+                        href={m.attachment.data || "/api/attachment/" + m.id}
+                      >
                         Download {m.attachment.name}
                       </a>
                     )}
@@ -2032,6 +2035,8 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
         : page === "Permissions"
           ? {
               "Lead assignment": "Manual · administrators",
+              "Round-robin automation":
+                "Inactive in Phase 1 (manual assignment active)",
               "Employee visibility": "Assigned customers only",
               "Employee campaign drafts": s.employeeDrafts
                 ? "Enabled"

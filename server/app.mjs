@@ -1,6 +1,8 @@
 import express from "express";
 import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { query, tx, seed, hash, id, record, stages, findLogin } from "./db.mjs";
+import { storePrivateFile, signPrivateFile } from "./storage.mjs";
+import { whatsappAdapter, aiAdapter } from "./adapters.mjs";
 import { z } from "zod";
 if (!process.env.VERCEL) await seed();
 const app = express();
@@ -108,6 +110,28 @@ app.get("/api/workspace", async (req, res) => {
     staff,
     settings: companies[0].settings,
   });
+});
+app.get("/api/attachment/:id", async (req, res) => {
+  const u = req.user;
+  const rows = await query(
+    `select r.data, c.owner from records r join customers c on c.id=r.customer where r.id=$1 and r.company=$2 and r.kind='Message' and not c.archived`,
+    [req.params.id, u.company],
+  );
+  const row = rows[0];
+  if (!row || (u.role !== "Admin" && row.owner !== u.id) || !row.data?.attachment)
+    return res.status(404).json({ error: "Attachment unavailable." });
+  const target = await signPrivateFile(row.data.attachment);
+  if (!target) return res.status(404).json({ error: "Attachment unavailable." });
+  if (target.startsWith("data:")) {
+    const base64 = target.slice(target.indexOf(",") + 1);
+    res.set("Content-Type", row.data.attachment.type);
+    res.set(
+      "Content-Disposition",
+      `attachment; filename="${String(row.data.attachment.name || "file").replace(/"/g, "")}"`,
+    );
+    return res.send(Buffer.from(base64, "base64"));
+  }
+  return res.redirect(302, target);
 });
 app.post("/api/action", async (req, res) => {
   const u = req.user,
@@ -259,13 +283,17 @@ app.post("/api/action", async (req, res) => {
           "insert into customers(id,company,owner,phone,data) values($1,$2,$3,$4,$5)",
           [cid, u.company, owner, phone, JSON.stringify(d)],
         );
+      const ownerName = owner
+        ? (await q("select name from users where id=$1", [owner]))[0]?.name ||
+          owner
+        : "unassigned";
       await log(
         "Activity",
         {
           name: !c
             ? "Enquiry created"
             : c.owner !== owner
-              ? "Lead reassigned to " + (owner || "unassigned")
+              ? "Lead reassigned to " + ownerName
               : c.data.stage !== d.stage
                 ? "Stage changed to " + d.stage
                 : "Customer updated",
@@ -300,7 +328,7 @@ app.post("/api/action", async (req, res) => {
         fail(404, "Activity unavailable.");
       const d = { ...r?.data, name: required("name") };
       if (action === "Message") {
-        d.direction = "Outbound";
+        let storedAttachment;
         if (p.attachment) {
           const allowed = ["application/pdf", "image/png", "image/jpeg"];
           const a = p.attachment;
@@ -312,8 +340,20 @@ app.post("/api/action", async (req, res) => {
             !a.name
           )
             fail(400, "Choose a JPG, PNG or PDF under 1 MB.");
-          d.attachment = { name: clean(a.name), type: a.type, data: a.data };
+          storedAttachment = await storePrivateFile({
+            company: u.company,
+            folder: "inbox/" + c.id,
+            name: clean(a.name),
+            type: a.type,
+            dataUrl: a.data,
+          });
         }
+        const msgPayload = await whatsappAdapter.sendMessage({
+          text: d.name,
+          attachment: storedAttachment,
+        });
+        d.direction = msgPayload.direction;
+        if (msgPayload.attachment) d.attachment = msgPayload.attachment;
       }
       if (["Follow-up", "Visit"].includes(action)) {
         d.due = new Date(required("due")).toISOString();
@@ -405,8 +445,8 @@ app.post("/api/action", async (req, res) => {
       await log("Audit", { name: action + " saved" });
     } else if (action === "syncTemplates") {
       admin();
-      if (!settings.connected) fail(409, "Enable the local connection first.");
-      settings.lastSync = new Date().toISOString();
+      const syncResult = await whatsappAdapter.syncTemplates({ settings });
+      settings.lastSync = syncResult.syncedAt;
       await q("update companies set settings=$1 where id=$2", [
         JSON.stringify(settings),
         u.company,
@@ -415,21 +455,11 @@ app.post("/api/action", async (req, res) => {
     } else if (action === "previewAI") {
       admin();
       need();
-      if (!settings.ai || c.data.human)
-        fail(409, "Assistant is paused for this conversation.");
-      await log(
-        "AI preview",
-        {
-          name:
-            settings.greeting +
-            " I can help with " +
-            c.data.bhk +
-            " BHK homes in " +
-            c.data.location +
-            ".",
-        },
-        c.id,
-      );
+      const replyPreview = await aiAdapter.generateReplyPreview({
+        settings,
+        customer: c.data,
+      });
+      await log("AI preview", { name: replyPreview.text }, c.id);
     } else if (action === "profile") {
       const name = required("name");
       await q("update users set name=$1 where id=$2 and company=$3", [
@@ -502,11 +532,15 @@ app.post("/api/action", async (req, res) => {
         );
         if (Number(usage[0].n) + eligible.length > settings.cap)
           fail(409, "Daily campaign cap reached.");
+        const delivery = await whatsappAdapter.deliverCampaign({
+          campaign: d,
+          eligibleCustomers: eligible,
+        });
         Object.assign(d, {
           day: today,
-          delivered: eligible.length,
-          excluded: (d.excluded || 0) + d.recipients.length - eligible.length,
-          recipients: eligible.map((x) => x.id),
+          delivered: delivery.delivered,
+          excluded: delivery.excluded,
+          recipients: delivery.recipients,
         });
       }
       await update(r, d);
