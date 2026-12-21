@@ -2,7 +2,7 @@ import express from "express";
 import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { query, tx, seed, hash, id, record, stages, findLogin } from "./db.mjs";
 import { z } from "zod";
-await seed();
+if (!process.env.VERCEL) await seed();
 const app = express();
 app.disable("x-powered-by");
 app.use(express.json({ limit: "2mb" }));
@@ -17,6 +17,11 @@ const digest = (s) => createHash("sha256").update(s).digest("hex");
 const sessions = new Map();
 app.use("/api", async (req, res, next) => {
   res.set("Cache-Control", "no-store");
+  try {
+    await seed();
+  } catch (e) {
+    return res.status(500).json({ error: e.message || "Database setup failed." });
+  }
   if (
     req.method === "POST" &&
     req.headers.origin &&

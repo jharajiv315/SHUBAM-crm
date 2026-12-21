@@ -1,6 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { readFile, mkdir } from "node:fs/promises";
+import path from "node:path";
 import { randomUUID, randomBytes, scryptSync } from "node:crypto";
 export const id = randomUUID;
 export const hash = (pw, s = randomBytes(16).toString("hex")) =>
@@ -8,28 +9,74 @@ export const hash = (pw, s = randomBytes(16).toString("hex")) =>
 const dataDir =
   process.env.DATA_DIR ||
   (process.env.VERCEL ? "/tmp/subhak-pg" : ".data/postgres");
-if (!process.env.DATABASE_URL) await mkdir(dataDir, { recursive: true });
-const embedded = process.env.DATABASE_URL ? null : new PGlite(dataDir);
-const prisma = embedded
-  ? null
-  : new (await import("@prisma/client")).PrismaClient({
-      adapter: new (await import("@prisma/adapter-pg")).PrismaPg({
-        connectionString: process.env.DATABASE_URL,
-      }),
+let embedded = null;
+let prisma = null;
+let pool = null;
+let connectPromise = null;
+let seedPromise = null;
+
+function connect() {
+  if (!connectPromise) {
+    connectPromise = (async () => {
+      if (!process.env.DATABASE_URL) {
+        await mkdir(dataDir, { recursive: true });
+        embedded = new PGlite(dataDir);
+        pool = embedded;
+      } else {
+        const { PrismaClient } = await import("@prisma/client");
+        const { PrismaPg } = await import("@prisma/adapter-pg");
+        prisma = new PrismaClient({
+          adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+        });
+        pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+      }
+      let schema;
+      try {
+        schema = await readFile(
+          new URL(
+            "../prisma/migrations/0001_foundation/migration.sql",
+            import.meta.url,
+          ),
+          "utf8",
+        );
+      } catch {
+        schema = await readFile(
+          path.join(
+            process.cwd(),
+            "prisma/migrations/0001_foundation/migration.sql",
+          ),
+          "utf8",
+        );
+      }
+      if (embedded) await embedded.exec(schema);
+      else await pool.query(schema);
+    })().catch((e) => {
+      connectPromise = null;
+      pool = null;
+      embedded = null;
+      prisma = null;
+      throw e;
     });
-export const findLogin = async (email) =>
-  prisma
+  }
+  return connectPromise;
+}
+
+export const findLogin = async (email) => {
+  await connect();
+  return prisma
     ? prisma.user.findFirst({ where: { email, active: true } })
     : (
         await query("select * from users where lower(email)=$1 and active", [
           email,
         ])
       )[0];
-const pool =
-  embedded || new pg.Pool({ connectionString: process.env.DATABASE_URL });
-export const query = async (sql, args = []) =>
-  (await pool.query(sql, args)).rows;
+};
+export const query = async (sql, args = []) => {
+  await connect();
+  return (await pool.query(sql, args)).rows;
+};
 export async function tx(fn) {
+  await connect();
   if (embedded)
     return embedded.transaction((t) =>
       fn(async (s, a = []) => (await t.query(s, a)).rows),
@@ -47,15 +94,6 @@ export async function tx(fn) {
     c.release();
   }
 }
-const schema = await readFile(
-  new URL(
-    "../prisma/migrations/0001_foundation/migration.sql",
-    import.meta.url,
-  ),
-  "utf8",
-);
-if (embedded) await embedded.exec(schema);
-else await pool.query(schema);
 export const stages = [
   "New",
   "Contacted",
@@ -97,11 +135,14 @@ export const record = async (q, company, author, kind, data, customer = null) =>
     [id(), company, author, kind, JSON.stringify(data), customer],
   );
 const day = (n) => new Date(Date.now() + n * 86400000).toISOString();
-export async function seed() {
-  if ((await query("select id from companies limit 1")).length) return;
-  const password = process.env.DEMO_PASSWORD;
-  if (!password) throw Error("Set DEMO_PASSWORD before first start");
-  await tx(async (q) => {
+export function seed() {
+  if (!seedPromise) {
+    seedPromise = (async () => {
+      await connect();
+      if ((await query("select id from companies limit 1")).length) return;
+      const password = process.env.DEMO_PASSWORD;
+      if (!password) throw Error("Set DEMO_PASSWORD before first start");
+      await tx(async (q) => {
     await q("insert into companies values($1,$2)", [
       "subhak",
       JSON.stringify(settings),
@@ -258,4 +299,10 @@ export async function seed() {
         recipients: [],
       });
   });
+    })().catch((e) => {
+      seedPromise = null;
+      throw e;
+    });
+  }
+  return seedPromise;
 }

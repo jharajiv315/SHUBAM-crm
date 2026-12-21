@@ -1,6 +1,11 @@
 {
-  "buildCommand": "npm run build",
+  "buildCommand": "npx prisma generate && npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/index.mjs": {
+      "includeFiles": "{prisma/**,node_modules/@electric-sql/pglite/dist/**}"
+    }
+  },
   "rewrites": [
     {
       "source": "/api/(.*)",
