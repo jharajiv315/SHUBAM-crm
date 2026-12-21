@@ -28,6 +28,7 @@ import {
   Menu,
   Plus,
   ChevronRight,
+  ChevronDown,
   Search,
   Download,
   Eye,
@@ -448,6 +449,18 @@ function App() {
           .find((s) => slug(s) === route[0] && !blocked.includes(s)) ||
         (admin ? "Overview" : "My workspace");
 
+  const activeGroup =
+    groups.find((g) => g.slice(1).includes(page))?.[0] || "Workspace";
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => ({
+    [activeGroup]: true,
+  }));
+
+  useEffect(() => {
+    setOpenGroups((prev) =>
+      prev[activeGroup] ? prev : { ...prev, [activeGroup]: true },
+    );
+  }, [activeGroup]);
+
   useEffect(() => {
     const active = document.querySelector<HTMLElement>(".rail nav a.active");
     active?.scrollIntoView({ block: "nearest" });
@@ -510,14 +523,35 @@ function App() {
           </button>
         </div>
         <nav aria-label="Workspace navigation">
-          {groups.map(
-            ([group, ...links]) =>
-              links.some((l) => !blocked.includes(l)) && (
-                <section key={group}>
-                  <small>{group}</small>
-                  {links
-                    .filter((l) => !blocked.includes(l))
-                    .map((l) => {
+          {groups.map(([group, ...links]) => {
+            const visible = links.filter((l) => !blocked.includes(l));
+            if (!visible.length) return null;
+            const isOpen = !!openGroups[group];
+            const hasActive = visible.includes(page);
+            return (
+              <section
+                key={group}
+                className={"navGroup " + (isOpen ? "open" : "")}
+              >
+                <button
+                  type="button"
+                  className={
+                    "navGroupBtn" + (hasActive && !isOpen ? " hasActive" : "")
+                  }
+                  aria-expanded={isOpen}
+                  onClick={() =>
+                    setOpenGroups((prev) => ({
+                      ...prev,
+                      [group]: !prev[group],
+                    }))
+                  }
+                >
+                  <span>{group}</span>
+                  <ChevronDown size={14} className="navChevron" />
+                </button>
+                <div className="navGroupBody" inert={!isOpen}>
+                  <div className="navGroupInner">
+                    {visible.map((l) => {
                       const Icon =
                         iconMap[l] ||
                         (group === "Insights" ? ChartNoAxesColumn : Settings);
@@ -533,9 +567,11 @@ function App() {
                         </a>
                       );
                     })}
-                </section>
-              ),
-          )}
+                  </div>
+                </div>
+              </section>
+            );
+          })}
         </nav>
         <div className="account">
           <b>{initials(db.user.name)}</b>
