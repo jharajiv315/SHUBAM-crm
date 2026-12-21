@@ -22,7 +22,8 @@ import {
   RotateCcw,
   Clock,
   UserMinus,
-  Sparkles,
+  Bot,
+  Bell,
   ShieldCheck,
   LogOut,
   Menu,
@@ -62,6 +63,7 @@ const readRoute = () =>
 const iconMap: Record<string, any> = {
   Overview: House,
   "My workspace": House,
+  "My profile": Users,
   Customers: Users,
   "Lead pipeline": Columns3,
   "Follow-ups": CalendarCheck,
@@ -71,7 +73,7 @@ const iconMap: Record<string, any> = {
   "Shared inbox": MessagesSquare,
   Campaigns: Send,
   Templates: FileText,
-  "AI replies": Sparkles,
+  "AI replies": Bot,
   "WhatsApp connection": MessageCircle,
   "Lead sources": PieChart,
   "Team performance": ChartNoAxesColumn,
@@ -426,7 +428,7 @@ function App() {
 
   const admin = db?.user.role === "Admin";
   const blocked = admin
-    ? []
+    ? ["My profile"]
     : [
         "Overview",
         "Employees",
@@ -444,13 +446,27 @@ function App() {
   const page =
     route[0] === "customer"
       ? "Customer profile"
-      : groups
-          .flatMap((g) => g.slice(1))
-          .find((s) => slug(s) === route[0] && !blocked.includes(s)) ||
-        (admin ? "Overview" : "My workspace");
+      : route[0] === "property"
+        ? "Property detail"
+        : route[0] === "campaign"
+          ? "Campaign detail"
+          : route[0] === "notifications"
+            ? "Notifications"
+            : route[0] === "imports"
+              ? "Import history"
+              : route[0] === "profile"
+                ? "My profile"
+                : groups
+                    .flatMap((g) => g.slice(1))
+                    .find((s) => slug(s) === route[0] && !blocked.includes(s)) ||
+                  (admin ? "Overview" : "My workspace");
 
   const activeGroup =
-    groups.find((g) => g.slice(1).includes(page))?.[0] || "Workspace";
+    page === "Property detail"
+      ? "Properties"
+      : page === "Campaign detail"
+        ? "Communication"
+        : groups.find((g) => g.slice(1).includes(page))?.[0] || "Workspace";
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => ({
     [activeGroup]: true,
   }));
@@ -483,6 +499,27 @@ function App() {
       </main>
     );
   if (!db) return <Login reload={refresh} />;
+
+  const notifCount = (() => {
+    const todayStr = new Date().toDateString();
+    const overdueN = db.records.filter(
+      (r) =>
+        r.kind === "Follow-up" &&
+        r.status === "Open" &&
+        Date.parse(r.due) < Date.now(),
+    ).length;
+    const visitsTodayN = db.records.filter(
+      (r) =>
+        r.kind === "Visit" &&
+        r.status === "Scheduled" &&
+        new Date(r.due).toDateString() === todayStr,
+    ).length;
+    const draftsN = admin
+      ? db.records.filter((r) => r.kind === "Campaign" && r.status === "Draft")
+          .length
+      : 0;
+    return overdueN + visitsTodayN + draftsN;
+  })();
 
   return (
     <div className="shell">
@@ -608,8 +645,19 @@ function App() {
           <span>Workspace</span>
           <ChevronRight size={13} />
           <strong>{page}</strong>
-          <div className="topRight">
-            <i /> Local demo
+          <div className="topRightGroup">
+            <a
+              href="#/notifications"
+              className="notifBell"
+              aria-label={`Notifications (${notifCount})`}
+              title="Notifications"
+            >
+              <Bell size={15} />
+              {notifCount > 0 && <span>{notifCount}</span>}
+            </a>
+            <div className="topRight">
+              <i /> Local demo
+            </div>
           </div>
         </header>
         <main tabIndex={-1} id="content">
@@ -983,6 +1031,9 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
     actions = (
       <>
         {page === "My workspace" &&
+          !A &&
+          btn("Edit profile", () => go("My profile"))}
+        {page === "My workspace" &&
           A &&
           chooser(
             db.staff.filter((s) => s.role === "Employee"),
@@ -1119,10 +1170,10 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
     );
   } else if (page === "Customers") {
     subtitle = "Manage enquiries, preferences and lead ownership.";
-    actions = A && (
+    actions = (
       <>
-        {btn("Import", () => importSet(true))}
-        {btn("Add customer", () => open("Customer"), true)}
+        {A && btn("Import", () => importSet(true))}
+        {A && btn("Add customer", () => open("Customer"), true)}
       </>
     );
     const sorted = sort
@@ -1131,45 +1182,56 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
     const pageRows = sorted.slice(idx * 12, idx * 12 + 12);
     const allSelected =
       pageRows.length > 0 && pageRows.every((c) => bulk.includes(c.id));
+    const importBatches = of("Import");
     content = (
       <>
         <div className="toolbar">
-          {queryBar(
-            stages,
-            "Search names, phones or locations",
-            btn(sort ? "Sort by recent" : "Sort by name", () => order(!sort)),
+          {mode === "Import history" ? (
+            <small className="pagerCount">
+              {importBatches.length} import batches recorded
+            </small>
+          ) : (
+            queryBar(
+              stages,
+              "Search names, phones or locations",
+              btn(sort ? "Sort by recent" : "Sort by name", () => order(!sort)),
+            )
           )}
           <div className="tools">
-            <details className="columns">
-              <summary>Columns</summary>
-              <div className="columnTray">
-                {[
-                  "Location",
-                  "Budget",
-                  "Assigned to",
-                  "Stage",
-                  "Phone",
-                  "Requirement",
-                  "Priority",
-                ].map((h) => (
-                  <label key={h}>
-                    <input
-                      type="checkbox"
-                      checked={!hidden.includes(h)}
-                      onChange={() =>
-                        hide(
-                          hidden.includes(h)
-                            ? hidden.filter((x) => x !== h)
-                            : [...hidden, h],
-                        )
-                      }
-                    />
-                    {h}
-                  </label>
-                ))}
-              </div>
-            </details>
+            {view(["Customers", "Import history"])}
+            {mode !== "Import history" && (
+              <details className="columns">
+                <summary>Columns</summary>
+                <div className="columnTray">
+                  {[
+                    "Location",
+                    "Budget",
+                    "Assigned to",
+                    "Stage",
+                    "Phone",
+                    "Requirement",
+                    "Priority",
+                  ].map((h) => (
+                    <label key={h}>
+                      <input
+                        type="checkbox"
+                        checked={!hidden.includes(h)}
+                        onChange={() =>
+                          hide(
+                            hidden.includes(h)
+                              ? hidden.filter((x) => x !== h)
+                              : [...hidden, h],
+                          )
+                        }
+                      />
+                      {h}
+                    </label>
+                  ))}
+                </div>
+              </details>
+            )}
             {A &&
+              mode !== "Import history" &&
               bulk.length > 0 &&
               btn(
                 "Archive selected (" + bulk.length + ")",
@@ -1187,6 +1249,21 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
               )}
           </div>
         </div>
+        {mode === "Import history" ? (
+          <Table
+            heads={["File / Batch", "Imported", "Duplicates skipped", "Total rows", "Imported by", "When"]}
+            numeric={[1, 2, 3]}
+            rows={importBatches.map((b) => [
+              b.name,
+              b.inserted ?? 0,
+              b.skipped ?? 0,
+              b.total ?? 0,
+              b.by || staff(b.author),
+              when(b.created),
+            ])}
+          />
+        ) : (
+          <>
         <Table
           heads={[
             ...(A
@@ -1266,6 +1343,8 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
             </button>
           </div>
         </div>
+          </>
+        )}
       </>
     );
   } else if (page === "Customer profile") {
@@ -1464,7 +1543,9 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
             heads={["Property", "Location", "Type", "Price", "Availability", "Details"]}
             numeric={[3]}
             rows={visibleProps.map((p) => [
-              p.name,
+              <a className="person" href={"#/property/" + p.id}>
+                <span>{p.name}</span>
+              </a>,
               p.location,
               p.type,
               money(p.price),
@@ -1531,10 +1612,13 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
           section(
             selectedProp.name,
             <PropertyDetail row={selectedProp} />,
-            A && (
-              <>
-                {btn("Edit property", () => open("Property", selectedProp))}
-                {btn(
+            <>
+              <a className="profileLink" href={"#/property/" + selectedProp.id}>
+                Full details ↗
+              </a>
+              {A && btn("Edit property", () => open("Property", selectedProp))}
+              {A &&
+                btn(
                   "Archive",
                   async () => {
                     if (confirm("Archive this property?"))
@@ -1543,8 +1627,7 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
                   false,
                   "dangerGhost",
                 )}
-              </>
-            ),
+            </>,
           )}
       </>
     );
@@ -1914,7 +1997,9 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
           rows={of("Campaign")
             .filter(found)
             .map((r) => [
-              r.name,
+              <a className="person" href={"#/campaign/" + r.id}>
+                <span>{r.name}</span>
+              </a>,
               r.recipients.length,
               <>
                 {status(r.status)}
@@ -2355,7 +2440,9 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
             ]}
             numeric={[3, 4, 5]}
             rows={campaigns.map((r) => [
-              r.name,
+              <a className="person" href={"#/campaign/" + r.id}>
+                <span>{r.name}</span>
+              </a>,
               of("Template").find((t) => t.id === r.template)?.name || "—",
               status(r.status),
               r.recipients.length,
@@ -2606,6 +2693,395 @@ function Screen({ db, page, detail, editSet, refresh, tell }: Inputs) {
             : <small>No consent</small>,
         ])}
       />
+    );
+  } else if (page === "Property detail") {
+    const p = props.find((x) => x.id === detail);
+    if (!p) content = <p className="emptyState">Property unavailable.</p>;
+    else {
+      title = p.name;
+      subtitle = `${p.location} · ${p.type} · ${money(p.price)}`;
+      actions = (
+        <>
+          <a className="profileLink" href="#/property-inventory">
+            ← Inventory
+          </a>
+          {A && btn("Edit property", () => open("Property", p))}
+          {A &&
+            btn(
+              "Archive",
+              async () => {
+                if (
+                  confirm("Archive " + p.name + "?") &&
+                  (await act("retireProperty", {}, p.id))
+                )
+                  go("Property inventory");
+              },
+              false,
+              "dangerGhost",
+            )}
+        </>
+      );
+      const matched = cs
+        .map((c) => ({
+          c,
+          ...match(c, p, db.settings.weights),
+        }))
+        .sort((a, b) => b.score - a.score);
+      const propVisits = of("Visit").filter((v) => v.property === p.id);
+      const imgUrl =
+        "/images/" +
+        [
+          "photo-1600585154340-be6161a56a0c",
+          "photo-1600607687939-ce8a6c25118c",
+          "photo-1600566753086-00f18fb6b3ea",
+          "photo-1600047509782-20d39509f26d",
+        ][Math.max(0, props.indexOf(p)) % 4] +
+        ".jpg";
+      content = (
+        <>
+          {metric([
+            ["Price", money(p.price)],
+            ["Bedrooms", p.bhk + " BHK"],
+            ["Possession", p.possession],
+            ["Availability", p.availability],
+          ])}
+          <div className="split">
+            {section("Property overview", <PropertyDetail row={p} />)}
+            <section className="section detailPhoto">
+              <img src={imgUrl} alt={p.name} />
+            </section>
+          </div>
+          {section(
+            "Matched customers",
+            <Table
+              heads={["Match", "Customer", "Budget", "Stage", "Matching factors"]}
+              numeric={[2]}
+              rows={matched.slice(0, 12).map(({ c, score, summary }) => [
+                <span
+                  className={
+                    "pill " + (score >= 75 ? "green" : score >= 50 ? "warn" : "")
+                  }
+                >
+                  {score}%
+                </span>,
+                person(c),
+                money(c.budget),
+                status(c.stage),
+                <div className="factorChips">
+                  {summary.split(" · ").map((part) => (
+                    <span
+                      key={part}
+                      className={
+                        "factorChip " +
+                        (part.endsWith("✓")
+                          ? "ok"
+                          : part.endsWith("×")
+                            ? "miss"
+                            : "partial")
+                      }
+                    >
+                      {part}
+                    </span>
+                  ))}
+                </div>,
+              ])}
+            />,
+          )}
+          {section(
+            "Site visits for this property",
+            <Table
+              heads={["When", "Customer", "Status", "Notes"]}
+              rows={propVisits.map((v) => [
+                when(v.due),
+                customer(v.customer)?.name || "Customer",
+                status(v.status),
+                v.name,
+              ])}
+            />,
+          )}
+        </>
+      );
+    }
+  } else if (page === "Campaign detail") {
+    const camp = of("Campaign").find((r) => r.id === detail);
+    if (!camp) content = <p className="emptyState">Campaign unavailable.</p>;
+    else {
+      const tpl = of("Template").find((t) => t.id === camp.template);
+      const campaignActionLabel: Record<string, string> = {
+        Approved: "Approve",
+        Schedule: "Schedule",
+        "Simulated delivery": "Simulate delivery",
+        Paused: "Pause",
+        Cancelled: "Cancel",
+      };
+      const transitions =
+        camp.status === "Draft"
+          ? ["Approved", "Cancelled"]
+          : camp.status === "Approved"
+            ? ["Schedule", "Simulated delivery", "Paused", "Cancelled"]
+            : camp.status === "Scheduled"
+              ? ["Simulated delivery", "Paused", "Cancelled"]
+              : camp.status === "Paused"
+                ? ["Approved", "Cancelled"]
+                : [];
+      title = camp.name;
+      subtitle = `Status: ${camp.status}${camp.scheduled ? " · Scheduled for " + when(camp.scheduled) : ""}`;
+      actions = (
+        <>
+          <a className="profileLink" href="#/campaigns">
+            ← Campaigns
+          </a>
+          {camp.status === "Draft" &&
+            btn("Edit draft", () => open("Campaign", camp))}
+          {A &&
+            transitions.map((s) => (
+              <button
+                key={s}
+                className={s === "Cancelled" ? "dangerGhost" : undefined}
+                onClick={() =>
+                  s === "Schedule"
+                    ? open("Schedule campaign", camp)
+                    : act("campaignStatus", { status: s }, camp.id)
+                }
+              >
+                {campaignActionLabel[s] || s}
+              </button>
+            ))}
+        </>
+      );
+      const deliveryState =
+        camp.delivered > 0
+          ? "Delivered (demo)"
+          : camp.status === "Scheduled"
+            ? "Scheduled"
+            : camp.status === "Approved"
+              ? "Ready for delivery"
+              : camp.status;
+      content = (
+        <>
+          {metric([
+            ["Status", camp.status],
+            ["Eligible recipients", camp.recipients.length],
+            ["Excluded (no consent)", camp.excluded || 0],
+            ["Delivered (demo)", camp.delivered || 0],
+          ])}
+          <div className="splitEqual">
+            {section(
+              "Template preview",
+              tpl ? (
+                <div className="playgroundBody">
+                  <dl>
+                    <div>
+                      <dt>Template</dt>
+                      <dd>{tpl.name}</dd>
+                    </div>
+                    <div>
+                      <dt>Category</dt>
+                      <dd>{tpl.category}</dd>
+                    </div>
+                    <div>
+                      <dt>Language</dt>
+                      <dd>{tpl.language}</dd>
+                    </div>
+                  </dl>
+                  <div className="previewCard">
+                    <small>Rendered sample</small>
+                    <p>
+                      {[
+                        tpl.header,
+                        tpl.body?.replaceAll(
+                          "{{name}}",
+                          customer(camp.recipients[0])?.name || "Customer",
+                        ),
+                        tpl.footer,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <p className="empty">No template selected yet.</p>
+              ),
+            )}
+            {section(
+              "Campaign summary",
+              <dl>
+                <div>
+                  <dt>Created</dt>
+                  <dd>{when(camp.created)}</dd>
+                </div>
+                <div>
+                  <dt>Author</dt>
+                  <dd>{staff(camp.author)}</dd>
+                </div>
+                <div>
+                  <dt>Scheduled</dt>
+                  <dd>{camp.scheduled ? when(camp.scheduled) : "—"}</dd>
+                </div>
+                <div>
+                  <dt>Delivery day</dt>
+                  <dd>{camp.day || "Not yet delivered"}</dd>
+                </div>
+              </dl>,
+            )}
+          </div>
+          {section(
+            "Recipients & delivery status",
+            <Table
+              heads={["Customer", "Location", "Consent", "Delivery status"]}
+              rows={camp.recipients
+                .map((cid: string) => customer(cid))
+                .filter(Boolean)
+                .map((c: Row) => [
+                  person(c),
+                  c.location,
+                  status(c.consent ? "Recorded" : "Excluded"),
+                  status(deliveryState),
+                ])}
+            />,
+          )}
+        </>
+      );
+    }
+  } else if (page === "My profile") {
+    subtitle = "Update your display name and workspace password.";
+    actions = btn(
+      "Edit profile & password",
+      () => open("Profile", undefined, undefined, { name: db.user.name }),
+      true,
+    );
+    content = section(
+      "Account details",
+      <dl className="dlGrid">
+        <div>
+          <dt>Display name</dt>
+          <dd>{db.user.name}</dd>
+        </div>
+        <div>
+          <dt>Work email</dt>
+          <dd>{db.user.email}</dd>
+        </div>
+        <div>
+          <dt>Role</dt>
+          <dd>{db.user.role}</dd>
+        </div>
+        <div>
+          <dt>Assigned leads</dt>
+          <dd>{cs.filter((c) => c.owner === db.user.id).length}</dd>
+        </div>
+      </dl>,
+    );
+  } else if (page === "Import history") {
+    const batches = of("Import");
+    subtitle = "CSV and Excel customer import batches and duplicate counts.";
+    actions = A && btn("Import customers", () => importSet(true), true);
+    content = (
+      <Table
+        heads={["File / Batch", "Imported", "Duplicates skipped", "Total rows", "Imported by", "When"]}
+        numeric={[1, 2, 3]}
+        rows={batches.map((b) => [
+          b.name,
+          b.inserted ?? 0,
+          b.skipped ?? 0,
+          b.total ?? 0,
+          b.by || staff(b.author),
+          when(b.created),
+        ])}
+      />
+    );
+  } else if (page === "Notifications") {
+    const todayStr = new Date().toDateString();
+    const todayVisits = visits.filter(
+      (v) => new Date(v.due).toDateString() === todayStr,
+    );
+    const awaiting = cs.filter(
+      (c) =>
+        !rs.some(
+          (r) =>
+            r.customer === c.id &&
+            (r.kind === "Call" || r.direction === "Outbound"),
+        ) &&
+        (Date.now() - Date.parse(c.created)) / 60000 > db.settings.sla,
+    );
+    const drafts = of("Campaign").filter((r) => r.status === "Draft");
+    const dayKey = new Date().toLocaleDateString("en-CA", {
+      timeZone: "Asia/Kolkata",
+    });
+    const usedToday = of("Campaign")
+      .filter((r) => r.day === dayKey)
+      .reduce((n, r) => n + (r.delivered || 0), 0);
+    const alerts: { title: string; detail: string; level: string; to: string }[] = [
+      ...(overdue.length
+        ? [
+            {
+              title: `${overdue.length} overdue follow-ups`,
+              detail: "Open follow-up tasks past their scheduled time.",
+              level: "Overdue",
+              to: "#/follow-ups?filter=Overdue",
+            },
+          ]
+        : []),
+      ...(todayVisits.length
+        ? [
+            {
+              title: `${todayVisits.length} site visits scheduled today`,
+              detail: "Check today's property walkthrough schedule.",
+              level: "Today",
+              to: "#/site-visits",
+            },
+          ]
+        : []),
+      ...(awaiting.length
+        ? [
+            {
+              title: `${awaiting.length} leads past ${db.settings.sla} min first-response SLA`,
+              detail: "Uncontacted enquiries exceeding SLA threshold.",
+              level: "Overdue",
+              to: A ? "#/response-monitoring" : "#/customers",
+            },
+          ]
+        : []),
+      ...(A && usedToday >= db.settings.warning
+        ? [
+            {
+              title: `Daily broadcast usage at ${usedToday}/${db.settings.cap}`,
+              detail: "Approaching or reached daily campaign delivery cap.",
+              level: "Overdue",
+              to: "#/message-usage",
+            },
+          ]
+        : []),
+      ...(A && drafts.length
+        ? [
+            {
+              title: `${drafts.length} campaign drafts awaiting review`,
+              detail: "Draft campaigns ready for approval or scheduling.",
+              level: "Pending",
+              to: "#/campaigns",
+            },
+          ]
+        : []),
+    ];
+    subtitle = "Live operational alerts computed from saved workspace records.";
+    content = section(
+      "Active alerts",
+      alerts.length ? (
+        <div className="attention">
+          {alerts.map((a) => (
+            <a key={a.title} href={a.to}>
+              <div>
+                <strong>{a.title}</strong>
+                <small style={{ display: "block" }}>{a.detail}</small>
+              </div>
+              {status(a.level)}
+              <ChevronRight size={14} />
+            </a>
+          ))}
+        </div>
+      ) : (
+        <p className="empty">All clear — no pending alerts.</p>
+      ),
     );
   }
 

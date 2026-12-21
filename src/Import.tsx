@@ -137,6 +137,7 @@ export function ImportCustomers({
                 await api("action", {
                   action: "import",
                   values: {
+                    fileName,
                     rows: rows.slice(1).map((r) => ({
                       name: r[name],
                       phone: r[phone],

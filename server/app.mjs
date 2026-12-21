@@ -88,7 +88,7 @@ app.get("/api/workspace", async (req, res) => {
   const [customers, records, staff, companies] = await Promise.all([
     visible(query, u),
     query(
-      `select r.id,r.customer,r.author,r.created,r.kind,r.data from records r left join customers c on c.id=r.customer where r.company=$1 and (r.customer is null or not c.archived) and ($2 or c.owner=$3 or r.kind in ('Property','Template') or (r.kind='Campaign' and r.author=$3)) order by r.created desc`,
+      `select r.id,r.customer,r.author,r.created,r.kind,r.data from records r left join customers c on c.id=r.customer where r.company=$1 and (r.customer is null or not c.archived) and ($2 or c.owner=$3 or r.kind in ('Property','Template','Import') or (r.kind='Campaign' and r.author=$3)) order by r.created desc`,
       [u.company, admin, u.id],
     ),
     query(
@@ -220,11 +220,18 @@ app.post("/api/action", async (req, res) => {
         );
         added += inserted.length;
       }
+      await log("Import", {
+        name: clean(p.fileName) || "Customer import",
+        inserted: added,
+        skipped: incoming.length - added,
+        total: incoming.length,
+        by: u.name,
+      });
       await log("Audit", {
         name:
           "Imported " +
           added +
-          " customers ? " +
+          " customers · " +
           (incoming.length - added) +
           " duplicates skipped",
       });
@@ -462,11 +469,38 @@ app.post("/api/action", async (req, res) => {
       await log("AI preview", { name: replyPreview.text }, c.id);
     } else if (action === "profile") {
       const name = required("name");
-      await q("update users set name=$1 where id=$2 and company=$3", [
-        name,
-        u.id,
-        u.company,
-      ]);
+      const newPw = clean(p.newPassword);
+      if (newPw) {
+        const curPw = clean(p.currentPassword);
+        const existing = (
+          await q("select hash from users where id=$1 and company=$2", [
+            u.id,
+            u.company,
+          ])
+        )[0];
+        if (
+          !curPw ||
+          !existing ||
+          !timingSafeEqual(
+            Buffer.from(hash(curPw, existing.hash.split(":")[0])),
+            Buffer.from(existing.hash),
+          )
+        )
+          fail(401, "Current password is incorrect.");
+        const validPw = z.string().min(10).parse(newPw);
+        await q("update users set name=$1,hash=$2 where id=$3 and company=$4", [
+          name,
+          hash(validPw),
+          u.id,
+          u.company,
+        ]);
+      } else {
+        await q("update users set name=$1 where id=$2 and company=$3", [
+          name,
+          u.id,
+          u.company,
+        ]);
+      }
       await log("Audit", { name: "Profile updated" });
     } else if (action === "retireProperty") {
       admin();

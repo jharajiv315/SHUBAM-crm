@@ -3,6 +3,7 @@ export const groups = [
     "Workspace",
     "Overview",
     "My workspace",
+    "My profile",
     "Customers",
     "Lead pipeline",
     "Follow-ups",

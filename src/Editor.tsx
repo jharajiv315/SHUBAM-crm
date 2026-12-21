@@ -411,7 +411,25 @@ export function Editor({
               )}
             </>
           )}
-          {kind === "Profile" && field("name", "Display name")}
+          {kind === "Profile" && (
+            <>
+              {field("name", "Display name")}
+              {field(
+                "currentPassword",
+                "Current password (only if changing password)",
+                "password",
+                undefined,
+                false,
+              )}
+              {field(
+                "newPassword",
+                "New password (10+ characters, optional)",
+                "password",
+                undefined,
+                false,
+              )}
+            </>
+          )}
           {kind === "Employee" && (
             <>
               {field("name", "Full name")}
