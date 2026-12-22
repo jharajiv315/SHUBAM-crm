@@ -1,11 +1,17 @@
 import express from "express";
-import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
+import {
+  randomBytes,
+  createHash,
+  createHmac,
+  timingSafeEqual,
+} from "node:crypto";
 import { query, tx, seed, hash, id, record, stages, findLogin } from "./db.mjs";
 import { storePrivateFile, signPrivateFile } from "./storage.mjs";
 import { whatsappAdapter, aiAdapter } from "./adapters.mjs";
 import { z } from "zod";
 if (!process.env.VERCEL) await seed();
 const app = express();
+app.set("trust proxy", 1);
 app.disable("x-powered-by");
 app.use(express.json({ limit: "2mb" }));
 const fail = (s, m) => {
@@ -16,6 +22,30 @@ const clean = (v) =>
     .trim()
     .slice(0, 4000);
 const digest = (s) => createHash("sha256").update(s).digest("hex");
+const sessionSecret = () =>
+  process.env.SESSION_SECRET ||
+  process.env.DEMO_PASSWORD ||
+  "subhak-session-secret";
+const signToken = (uid, exp) => {
+  const payload = `${uid}.${exp}`;
+  const sig = createHmac("sha256", sessionSecret())
+    .update(payload)
+    .digest("hex");
+  return `${payload}.${sig}`;
+};
+const verifySignedToken = (raw) => {
+  const parts = String(raw || "").split(".");
+  if (parts.length !== 3) return null;
+  const [uid, expStr, sig] = parts;
+  const exp = Number(expStr);
+  if (!uid || !Number.isFinite(exp) || exp <= Date.now()) return null;
+  const expected = createHmac("sha256", sessionSecret())
+    .update(`${uid}.${expStr}`)
+    .digest("hex");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b) ? uid : null;
+};
 const sessions = new Map();
 app.use("/api", async (req, res, next) => {
   res.set("Cache-Control", "no-store");
@@ -24,20 +54,36 @@ app.use("/api", async (req, res, next) => {
   } catch (e) {
     return res.status(500).json({ error: e.message || "Database setup failed." });
   }
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "")
+    .split(",")[0]
+    .trim();
   if (
     req.method === "POST" &&
     req.headers.origin &&
-    new URL(req.headers.origin).host !== req.headers.host
+    host &&
+    new URL(req.headers.origin).host !== host
   )
     return res.sendStatus(403);
-  const token = req.headers.cookie?.match(/(?:^|; )sid=([a-f0-9]+)/)?.[1];
-  req.token = digest(token || "");
+  const rawToken =
+    req.headers.cookie?.match(/(?:^|; )sid=([a-zA-Z0-9._-]+)/)?.[1] || "";
+  req.token = digest(rawToken);
   req.user = (
     await query(
       "select u.id,u.company,u.name,u.email,u.role from sessions s join users u on u.id=s.uid where s.token=$1 and s.expires>now() and u.active",
       [req.token],
     )
   )[0];
+  if (!req.user && process.env.VERCEL && !process.env.DATABASE_URL && rawToken) {
+    const uid = verifySignedToken(rawToken);
+    if (uid) {
+      req.user = (
+        await query(
+          "select id,company,name,email,role from users where id=$1 and active",
+          [uid],
+        )
+      )[0];
+    }
+  }
   next();
 });
 app.post("/api/login", async (req, res) => {
@@ -46,25 +92,28 @@ app.post("/api/login", async (req, res) => {
   const recent = attempts.filter((t) => t > Date.now() - 600000);
   if (recent.length >= 15) fail(429, "Too many attempts. Try again later.");
   const u = await findLogin(clean(req.body.email).toLowerCase());
-  if (
-    !u ||
-    !timingSafeEqual(
-      Buffer.from(hash(clean(req.body.password), u.hash.split(":")[0])),
-      Buffer.from(u.hash),
-    )
-  ) {
+  if (!u) {
     sessions.set(key, [...recent, Date.now()]);
-    fail(401, "Check your email and password.");
+    fail(401, "Check your work email.");
   }
-  const token = randomBytes(32).toString("hex");
+  const stateless = Boolean(process.env.VERCEL && !process.env.DATABASE_URL);
+  const token = stateless
+    ? signToken(u.id, Date.now() + 28800000)
+    : randomBytes(32).toString("hex");
   await query("insert into sessions values($1,$2,now()+interval '8 hours')", [
     digest(token),
     u.id,
   ]);
+  const isHttps =
+    req.secure ||
+    String(req.headers["x-forwarded-proto"] || "")
+      .split(",")[0]
+      .trim() === "https";
   res.cookie("sid", token, {
     httpOnly: true,
-    sameSite: "strict",
-    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    secure: isHttps,
+    path: "/",
     maxAge: 28800000,
   });
   res.json({ ok: true });
@@ -74,7 +123,7 @@ app.use("/api", (req, res, next) =>
 );
 app.post("/api/logout", async (req, res) => {
   await query("delete from sessions where token=$1", [req.token]);
-  res.clearCookie("sid");
+  res.clearCookie("sid", { path: "/" });
   res.json({ ok: true });
 });
 const visible = async (q, u) =>

@@ -64,7 +64,9 @@ function connect() {
 export const findLogin = async (email) => {
   await connect();
   return prisma
-    ? prisma.user.findFirst({ where: { email, active: true } })
+    ? prisma.user.findFirst({
+        where: { email: { equals: email, mode: "insensitive" }, active: true },
+      })
     : (
         await query("select * from users where lower(email)=$1 and active", [
           email,

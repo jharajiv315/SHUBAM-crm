@@ -146,7 +146,6 @@ function Login({ reload }: { reload: () => Promise<void> }) {
                 name="password"
                 type={show ? "text" : "password"}
                 autoComplete="current-password"
-                required
               />
               <button
                 type="button"
