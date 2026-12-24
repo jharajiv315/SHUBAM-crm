@@ -77,7 +77,7 @@ try {
     "whatsapp-connection",
     "shared-inbox",
     "customers",
-    "customer/c1",
+    "customer/00000000-0000-4000-a000-000000000001",
     "lead-pipeline",
     "property-inventory",
     "property-matching",
@@ -153,7 +153,7 @@ try {
   await page.getByLabel("Mobile number").fill("0007070707");
   await page.getByLabel("Preferred location").fill("Thane");
   await page.getByLabel("Budget (₹)").fill("8000000");
-  await page.getByLabel("Assigned employee").selectOption("u1");
+  await page.getByLabel("Assigned employee").selectOption("00000000-0000-4000-8000-000000000001");
   await page.getByRole("button", { name: "Save changes" }).click();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   await page.getByRole("link", { name: /Test Enquiry/ }).click();
@@ -172,7 +172,7 @@ try {
     data: { email: "rohan@subhak.example", password: pw },
   });
   const e = emp.request;
-  assert((await state(e)).customers.every((r) => r.owner === "u1"));
+  assert((await state(e)).customers.every((r) => r.owner === "00000000-0000-4000-8000-000000000001"));
   assert.equal(
     (
       await post(e, "Call", { customer: c.id, values: { name: "Test call" } })
@@ -208,7 +208,7 @@ try {
   assert.equal((await post(e, "export")).status(), 403);
   assert.equal(
     (
-      await post(admin, "customer", { customer: c.id, values: { owner: "u2" } })
+      await post(admin, "customer", { customer: c.id, values: { owner: "00000000-0000-4000-8000-000000000002" } })
     ).status(),
     200,
   );

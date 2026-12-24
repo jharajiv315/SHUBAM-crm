@@ -9,7 +9,7 @@ export async function verifyWorkflows({
   state,
 }) {
   const previous = await state(admin),
-    lead = previous.customers.find((c) => c.owner === "u1" && c.consent);
+    lead = previous.customers.find((c) => c.owner === "00000000-0000-4000-8000-000000000001" && c.consent);
   const assertSaved = async (promise) => {
     const r = await promise;
     assert.equal(r.status(), 200, await r.text());
@@ -39,7 +39,7 @@ export async function verifyWorkflows({
   assert.equal(
     (
       await post(admin, "employee", {
-        id: "u1",
+        id: "00000000-0000-4000-8000-000000000001",
         values: {
           name: "Rohan Shah",
           email: "rohan@subhak.example",
@@ -127,7 +127,7 @@ export async function verifyWorkflows({
   assert(
     limited.recipients.every((id) =>
       previous.customers.some(
-        (c) => c.id === id && c.owner === "u1" && c.consent,
+        (c) => c.id === id && c.owner === "00000000-0000-4000-8000-000000000001" && c.consent,
       ),
     ),
   );
@@ -155,7 +155,7 @@ export async function verifyWorkflows({
   await page.getByRole("heading", { name: "Customers", exact: true }).waitFor();
 
   // Security isolation: Employee A (u1) cannot access Employee B (u2) leads or conversations
-  const otherLead = previous.customers.find((c) => c.owner === "u2");
+  const otherLead = previous.customers.find((c) => c.owner === "00000000-0000-4000-8000-000000000002");
   assert(otherLead);
   assert.equal(
     (

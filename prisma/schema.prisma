@@ -6,70 +6,535 @@ datasource db {
   provider = "postgresql"
 }
 
+// ============================================================================
+// Group A — Tenancy & Users
+// ============================================================================
+
 model Company {
-  id        String     @id
-  settings  Json
-  users     User[]
-  customers Customer[]
-  records   Record[]
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug                  String   @unique
+  name                  String
+  logoUrl               String?  @map("logo_url")
+  contactEmail          String?  @map("contact_email")
+  address               String?
+  timezone              String   @default("Asia/Kolkata")
+  currency              String   @default("INR")
+  leadSources           String[] @default(["Website", "Referral", "Walk-in", "WhatsApp", "Employee", "Other"]) @map("lead_sources")
+  dailyCampaignCap      Int      @default(500) @map("daily_campaign_cap")
+  dailyWarningThreshold Int      @default(450) @map("daily_warning_threshold")
+  firstResponseSlaMin   Int      @default(60) @map("first_response_sla_min")
+  roundRobinEnabled     Boolean  @default(false) @map("round_robin_enabled")
+  roundRobinLastUserId  String?  @map("round_robin_last_user_id") @db.Uuid
+  employeeDraftsEnabled Boolean  @default(true) @map("employee_drafts_enabled")
+  remindersEnabled      Boolean  @default(true) @map("reminders_enabled")
+  whatsappConnected     Boolean  @default(false) @map("whatsapp_connected")
+  whatsappLastSync      DateTime? @map("whatsapp_last_sync") @db.Timestamptz(6)
+  aiEnabled             Boolean  @default(true) @map("ai_enabled")
+  aiGreeting            String   @default("Hello! Which location are you considering?") @map("ai_greeting")
+  aiCollectPrefs        String?  @map("ai_collect_prefs")
+  aiEscalationPrefs     String?  @map("ai_escalation_prefs")
+  matchingWeights       Json     @default("[30,25,15,10,10,10]") @map("matching_weights")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  roundRobinLastUser User?               @relation("CompanyRoundRobinCursor", fields: [roundRobinLastUserId], references: [id], onDelete: SetNull)
+  users              User[]              @relation("CompanyUsers")
+  userPermissions    UserPermission[]
+  customerImports    CustomerImport[]
+  customers          Customer[]
+  leadAssignments    LeadAssignment[]
+  customerActivities CustomerActivity[]
+  properties         Property[]
+  propertyMedia      PropertyMedia[]
+  propertyShares     PropertyShare[]
+  siteVisits         SiteVisit[]
+  followUps          FollowUp[]
+  messageTemplates   MessageTemplate[]
+  demoMessages       DemoMessage[]
+  campaigns          Campaign[]
+  campaignRecipients CampaignRecipient[]
+  dailyMessageUsage  DailyMessageUsage[]
+  notifications      Notification[]
+  auditLogs          AuditLog[]
 
   @@map("companies")
 }
 
 model User {
-  id        String     @id
-  company   String
-  workspace Company    @relation(fields: [company], references: [id])
-  email     String     @unique
-  name      String
-  role      String
-  hash      String
-  active    Boolean?   @default(true)
-  sessions  Session[]
-  customers Customer[]
-  records   Record[]
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId    String    @map("company_id") @db.Uuid
+  authUserId   String?   @unique @map("auth_user_id") @db.Uuid
+  email        String
+  name         String
+  phone        String?
+  role         String    @default("EMPLOYEE")
+  passwordHash String    @map("password_hash")
+  active       Boolean   @default(true)
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  company            Company            @relation("CompanyUsers", fields: [companyId], references: [id], onDelete: Cascade)
+  roundRobinCursorOf Company[]          @relation("CompanyRoundRobinCursor")
+  permissions        UserPermission?    @relation("UserPermissionsUser")
+  updatedPermissions UserPermission[]   @relation("UserPermissionsUpdatedBy")
+  customerImports    CustomerImport[]
+  ownedCustomers     Customer[]         @relation("CustomerOwner")
+  assignmentsFrom    LeadAssignment[]   @relation("AssignmentFromUser")
+  assignmentsTo      LeadAssignment[]   @relation("AssignmentToUser")
+  assignmentsBy      LeadAssignment[]   @relation("AssignmentByUser")
+  activitiesAuthored CustomerActivity[]
+  propertiesCreated  Property[]
+  mediaUploaded      PropertyMedia[]
+  propertiesShared   PropertyShare[]
+  assignedVisits     SiteVisit[]        @relation("VisitAssignedTo")
+  createdVisits      SiteVisit[]        @relation("VisitCreatedBy")
+  assignedFollowUps  FollowUp[]         @relation("FollowUpAssignedTo")
+  createdFollowUps   FollowUp[]         @relation("FollowUpCreatedBy")
+  templatesCreated   MessageTemplate[]
+  messagesAuthored   DemoMessage[]
+  campaignsCreated   Campaign[]         @relation("CampaignCreatedBy")
+  campaignsApproved  Campaign[]         @relation("CampaignApprovedBy")
+  notifications      Notification[]
+  auditLogs          AuditLog[]
+
+  @@unique([companyId, id])
+  @@index([companyId, role, active], map: "users_company_role_idx")
   @@map("users")
 }
 
-model Session {
-  token   String   @id
-  uid     String
-  user    User     @relation(fields: [uid], references: [id])
-  expires DateTime @db.Timestamptz(6)
+model UserPermission {
+  userId                 String   @id @map("user_id") @db.Uuid
+  companyId              String   @map("company_id") @db.Uuid
+  canViewUnassignedLeads Boolean  @default(false) @map("can_view_unassigned_leads")
+  canManageProperties    Boolean  @default(false) @map("can_manage_properties")
+  canCreateCampaigns     Boolean  @default(true) @map("can_create_campaigns")
+  canExportReports       Boolean  @default(false) @map("can_export_reports")
+  canTakeOverAi          Boolean  @default(true) @map("can_take_over_ai")
+  updatedById            String?  @map("updated_by_id") @db.Uuid
+  updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  @@map("sessions")
+  user      User    @relation("UserPermissionsUser", fields: [companyId, userId], references: [companyId, id], onDelete: Cascade)
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  updatedBy User?   @relation("UserPermissionsUpdatedBy", fields: [companyId, updatedById], references: [companyId, id], onDelete: SetNull)
+
+  @@unique([companyId, userId])
+  @@map("user_permissions")
+}
+
+// ============================================================================
+// Group B — Leads, Imports & Timeline
+// ============================================================================
+
+model CustomerImport {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId      String   @map("company_id") @db.Uuid
+  uploadedById   String?  @map("uploaded_by_id") @db.Uuid
+  fileName       String   @map("file_name")
+  columnMapping  Json     @default("{}") @map("column_mapping")
+  totalRows      Int      @map("total_rows")
+  insertedCount  Int      @default(0) @map("inserted_count")
+  duplicateCount Int      @default(0) @map("duplicate_count")
+  failedCount    Int      @default(0) @map("failed_count")
+  status         String   @default("COMPLETED")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  company    Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  uploadedBy User?      @relation(fields: [companyId, uploadedById], references: [companyId, id], onDelete: SetNull)
+  customers  Customer[]
+
+  @@unique([companyId, id])
+  @@map("customer_imports")
 }
 
 model Customer {
-  id        String   @id
-  company   String
-  workspace Company  @relation(fields: [company], references: [id])
-  owner     String?
-  assigned  User?    @relation(fields: [owner], references: [id])
-  phone     String
-  data      Json
-  created   DateTime @default(now()) @db.Timestamptz(6)
-  archived  Boolean? @default(false)
-  records   Record[]
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId         String    @map("company_id") @db.Uuid
+  ownerId           String?   @map("owner_id") @db.Uuid
+  importId          String?   @map("import_id") @db.Uuid
+  fullName          String    @map("full_name")
+  phone             String
+  email             String?
+  budget            BigInt    @default(0)
+  preferredLocation String?   @map("preferred_location")
+  bhk               Int?      @db.SmallInt
+  propertyType      String?   @map("property_type")
+  possessionPref    String?   @map("possession_pref")
+  intent            String    @default("BUY")
+  amenities         String[]  @default([])
+  leadSource        String    @default("Other") @map("lead_source")
+  stage             String    @default("NEW")
+  priority          String    @default("WARM")
+  priorityScore     Int       @default(0) @map("priority_score") @db.SmallInt
+  lossReason        String?   @map("loss_reason")
+  notes             String?
+  humanHandling     Boolean   @default(false) @map("human_handling")
+  consentStatus     String    @default("UNKNOWN") @map("consent_status")
+  consentSource     String?   @map("consent_source")
+  consentRecordedAt DateTime? @map("consent_recorded_at") @db.Timestamptz(6)
+  optedOutAt        DateTime? @map("opted_out_at") @db.Timestamptz(6)
+  firstEnquiryAt    DateTime  @default(now()) @map("first_enquiry_at") @db.Timestamptz(6)
+  firstResponseAt   DateTime? @map("first_response_at") @db.Timestamptz(6)
+  lastInteractionAt DateTime? @map("last_interaction_at") @db.Timestamptz(6)
+  archived          Boolean   @default(false)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  @@unique([company, phone])
-  @@index([company, owner], map: "customer_owner")
+  company            Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  owner              User?               @relation("CustomerOwner", fields: [companyId, ownerId], references: [companyId, id], onDelete: SetNull)
+  importBatch        CustomerImport?     @relation(fields: [companyId, importId], references: [companyId, id], onDelete: SetNull)
+  assignments        LeadAssignment[]
+  activities         CustomerActivity[]
+  propertyShares     PropertyShare[]
+  siteVisits         SiteVisit[]
+  followUps          FollowUp[]
+  demoMessages       DemoMessage[]
+  campaignRecipients CampaignRecipient[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, phone])
+  @@index([companyId, ownerId, archived], map: "customers_owner_idx")
+  @@index([companyId, stage], map: "customers_stage_idx")
+  @@index([companyId, preferredLocation], map: "customers_location_idx")
   @@map("customers")
 }
 
-model Record {
-  id        String    @id
-  company   String
-  workspace Company   @relation(fields: [company], references: [id])
-  kind      String
-  customer  String?
-  lead      Customer? @relation(fields: [customer], references: [id])
-  author    String?
-  user      User?     @relation(fields: [author], references: [id])
-  data      Json
-  created   DateTime  @default(now()) @db.Timestamptz(6)
+model LeadAssignment {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId    String   @map("company_id") @db.Uuid
+  customerId   String   @map("customer_id") @db.Uuid
+  fromUserId   String?  @map("from_user_id") @db.Uuid
+  toUserId     String?  @map("to_user_id") @db.Uuid
+  assignedById String?  @map("assigned_by_id") @db.Uuid
+  method       String   @default("MANUAL")
+  reason       String?
+  assignedAt   DateTime @default(now()) @map("assigned_at") @db.Timestamptz(6)
 
-  @@index([company, kind, customer], map: "record_lookup")
-  @@map("records")
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer   Customer @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Cascade)
+  fromUser   User?    @relation("AssignmentFromUser", fields: [companyId, fromUserId], references: [companyId, id], onDelete: SetNull)
+  toUser     User?    @relation("AssignmentToUser", fields: [companyId, toUserId], references: [companyId, id], onDelete: SetNull)
+  assignedBy User?    @relation("AssignmentByUser", fields: [companyId, assignedById], references: [companyId, id], onDelete: SetNull)
+
+  @@index([customerId, assignedAt(sort: Desc)], map: "lead_assignments_customer_idx")
+  @@map("lead_assignments")
+}
+
+model CustomerActivity {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId  String   @map("company_id") @db.Uuid
+  customerId String   @map("customer_id") @db.Uuid
+  authorId   String?  @map("author_id") @db.Uuid
+  type       String
+  summary    String
+  oldValue   String?  @map("old_value")
+  newValue   String?  @map("new_value")
+  details    Json     @default("{}")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Cascade)
+  author   User?    @relation(fields: [companyId, authorId], references: [companyId, id], onDelete: SetNull)
+
+  @@index([customerId, createdAt(sort: Desc)], map: "customer_activities_timeline_idx")
+  @@map("customer_activities")
+}
+
+// ============================================================================
+// Group C — Properties & Sharing
+// ============================================================================
+
+model Property {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId    String   @map("company_id") @db.Uuid
+  code         String
+  name         String
+  location     String
+  price        BigInt
+  bhk          Int      @db.SmallInt
+  propertyType String   @map("property_type")
+  intent       String   @default("BUY")
+  possession   String
+  availability String   @default("AVAILABLE")
+  amenities    String[] @default([])
+  description  String?
+  createdById  String?  @map("created_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company    Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy  User?           @relation(fields: [companyId, createdById], references: [companyId, id], onDelete: SetNull)
+  media      PropertyMedia[]
+  shares     PropertyShare[]
+  siteVisits SiteVisit[]
+  campaigns  Campaign[]
+
+  @@unique([companyId, id])
+  @@unique([companyId, code])
+  @@index([companyId, availability, location], map: "properties_search_idx")
+  @@index([companyId, price], map: "properties_price_idx")
+  @@map("properties")
+}
+
+model PropertyMedia {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId     String   @map("company_id") @db.Uuid
+  propertyId    String   @map("property_id") @db.Uuid
+  kind          String
+  title         String?
+  storageBucket String   @default("subhak-private") @map("storage_bucket")
+  storageKey    String   @map("storage_key")
+  url           String
+  mimeType      String   @map("mime_type")
+  sizeBytes     Int      @map("size_bytes")
+  sortOrder     Int      @default(0) @map("sort_order")
+  isCover       Boolean  @default(false) @map("is_cover")
+  uploadedById  String?  @map("uploaded_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  property   Property @relation(fields: [companyId, propertyId], references: [companyId, id], onDelete: Cascade)
+  uploadedBy User?    @relation(fields: [companyId, uploadedById], references: [companyId, id], onDelete: SetNull)
+
+  @@index([propertyId, sortOrder], map: "property_media_prop_idx")
+  @@map("property_media")
+}
+
+model PropertyShare {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId  String   @map("company_id") @db.Uuid
+  customerId String   @map("customer_id") @db.Uuid
+  propertyId String   @map("property_id") @db.Uuid
+  sharedById String?  @map("shared_by_id") @db.Uuid
+  messageId  String?  @map("message_id") @db.Uuid
+  channel    String   @default("MANUAL")
+  sharedAt   DateTime @default(now()) @map("shared_at") @db.Timestamptz(6)
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Cascade)
+  property Property @relation(fields: [companyId, propertyId], references: [companyId, id], onDelete: Cascade)
+  sharedBy User?    @relation(fields: [companyId, sharedById], references: [companyId, id], onDelete: SetNull)
+
+  @@index([customerId, sharedAt(sort: Desc)], map: "property_shares_customer_idx")
+  @@map("property_shares")
+}
+
+// ============================================================================
+// Group D — Site Visits & Follow-ups
+// ============================================================================
+
+model SiteVisit {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId          String    @map("company_id") @db.Uuid
+  customerId         String    @map("customer_id") @db.Uuid
+  propertyId         String    @map("property_id") @db.Uuid
+  assignedToId       String?   @map("assigned_to_id") @db.Uuid
+  createdById        String?   @map("created_by_id") @db.Uuid
+  scheduledAt        DateTime  @map("scheduled_at") @db.Timestamptz(6)
+  status             String    @default("SCHEDULED")
+  notes              String?
+  feedback           String?
+  confirmationSentAt DateTime? @map("confirmation_sent_at") @db.Timestamptz(6)
+  reminderSentAt     DateTime? @map("reminder_sent_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company    Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer   Customer   @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Cascade)
+  property   Property   @relation(fields: [companyId, propertyId], references: [companyId, id], onDelete: Restrict)
+  assignedTo User?      @relation("VisitAssignedTo", fields: [companyId, assignedToId], references: [companyId, id], onDelete: SetNull)
+  createdBy  User?      @relation("VisitCreatedBy", fields: [companyId, createdById], references: [companyId, id], onDelete: SetNull)
+  followUps  FollowUp[]
+
+  @@unique([companyId, id])
+  @@map("site_visits")
+}
+
+model FollowUp {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId      String    @map("company_id") @db.Uuid
+  customerId     String    @map("customer_id") @db.Uuid
+  assignedToId   String?   @map("assigned_to_id") @db.Uuid
+  createdById    String?   @map("created_by_id") @db.Uuid
+  sourceVisitId  String?   @map("source_visit_id") @db.Uuid
+  kind           String    @default("GENERAL")
+  title          String
+  notes          String?
+  dueAt          DateTime  @map("due_at") @db.Timestamptz(6)
+  status         String    @default("OPEN")
+  completedAt    DateTime? @map("completed_at") @db.Timestamptz(6)
+  reminderSentAt DateTime? @map("reminder_sent_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company     Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer    Customer   @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Cascade)
+  assignedTo  User?      @relation("FollowUpAssignedTo", fields: [companyId, assignedToId], references: [companyId, id], onDelete: SetNull)
+  createdBy   User?      @relation("FollowUpCreatedBy", fields: [companyId, createdById], references: [companyId, id], onDelete: SetNull)
+  sourceVisit SiteVisit? @relation(fields: [companyId, sourceVisitId], references: [companyId, id], onDelete: SetNull)
+
+  @@index([companyId, status, dueAt], map: "follow_ups_due_idx")
+  @@index([assignedToId, status, dueAt], map: "follow_ups_assignee_idx")
+  @@map("follow_ups")
+}
+
+// ============================================================================
+// Phase 1 Local Communication Simulation Tables
+// ============================================================================
+
+model MessageTemplate {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  name        String
+  category    String   @default("MARKETING")
+  language    String   @default("English")
+  header      String?
+  body        String
+  footer      String?
+  status      String   @default("Demo approved")
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy User?      @relation(fields: [companyId, createdById], references: [companyId, id], onDelete: SetNull)
+  campaigns Campaign[]
+
+  @@unique([companyId, id])
+  @@map("message_templates")
+}
+
+model DemoMessage {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId  String   @map("company_id") @db.Uuid
+  customerId String   @map("customer_id") @db.Uuid
+  authorId   String?  @map("author_id") @db.Uuid
+  direction  String   @default("OUTBOUND")
+  body       String
+  attachment Json?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Cascade)
+  author   User?    @relation(fields: [companyId, authorId], references: [companyId, id], onDelete: SetNull)
+
+  @@index([customerId, createdAt(sort: Desc)], map: "demo_messages_customer_idx")
+  @@map("demo_messages")
+}
+
+// ============================================================================
+// Group F — Campaigns, Usage, Notifications & Audit Logs
+// ============================================================================
+
+model Campaign {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId       String    @map("company_id") @db.Uuid
+  createdById     String?   @map("created_by_id") @db.Uuid
+  approvedById    String?   @map("approved_by_id") @db.Uuid
+  templateId      String?   @map("template_id") @db.Uuid
+  propertyId      String?   @map("property_id") @db.Uuid
+  name            String
+  locationFilter  String?   @map("location_filter")
+  audienceFilters Json      @default("{}") @map("audience_filters")
+  mediaUrl        String?   @map("media_url")
+  status          String    @default("DRAFT")
+  eligibleCount   Int       @default(0) @map("eligible_count")
+  excludedCount   Int       @default(0) @map("excluded_count")
+  queuedCount     Int       @default(0) @map("queued_count")
+  sentCount       Int       @default(0) @map("sent_count")
+  deliveredCount  Int       @default(0) @map("delivered_count")
+  readCount       Int       @default(0) @map("read_count")
+  failedCount     Int       @default(0) @map("failed_count")
+  repliedCount    Int       @default(0) @map("replied_count")
+  scheduledAt     DateTime? @map("scheduled_at") @db.Timestamptz(6)
+  startedAt       DateTime? @map("started_at") @db.Timestamptz(6)
+  completedAt     DateTime? @map("completed_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company    Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy  User?               @relation("CampaignCreatedBy", fields: [companyId, createdById], references: [companyId, id], onDelete: SetNull)
+  approvedBy User?               @relation("CampaignApprovedBy", fields: [companyId, approvedById], references: [companyId, id], onDelete: SetNull)
+  template   MessageTemplate?    @relation(fields: [companyId, templateId], references: [companyId, id], onDelete: SetNull)
+  property   Property?           @relation(fields: [companyId, propertyId], references: [companyId, id], onDelete: SetNull)
+  recipients CampaignRecipient[]
+
+  @@unique([companyId, id])
+  @@map("campaigns")
+}
+
+model CampaignRecipient {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId       String    @map("company_id") @db.Uuid
+  campaignId      String    @map("campaign_id") @db.Uuid
+  customerId      String    @map("customer_id") @db.Uuid
+  messageId       String?   @map("message_id") @db.Uuid
+  status          String    @default("ELIGIBLE")
+  exclusionReason String?   @map("exclusion_reason")
+  resolvedVars    Json      @default("{}") @map("resolved_vars")
+  errorMessage    String?   @map("error_message")
+  repliedAt       DateTime? @map("replied_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  campaign Campaign @relation(fields: [companyId, campaignId], references: [companyId, id], onDelete: Cascade)
+  customer Customer @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Cascade)
+
+  @@unique([campaignId, customerId])
+  @@index([campaignId, status], map: "campaign_recipients_status_idx")
+  @@map("campaign_recipients")
+}
+
+model DailyMessageUsage {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId        String   @map("company_id") @db.Uuid
+  usageDate        DateTime @map("usage_date") @db.Date
+  category         String   @default("MARKETING")
+  sentCount        Int      @default(0) @map("sent_count")
+  deliveredCount   Int      @default(0) @map("delivered_count")
+  failedCount      Int      @default(0) @map("failed_count")
+  estimatedCostInr Decimal  @default(0) @map("estimated_cost_inr") @db.Decimal(10, 2)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, usageDate, category])
+  @@map("daily_message_usage")
+}
+
+model Notification {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId  String    @map("company_id") @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  type       String
+  title      String
+  body       String?
+  entityType String?   @map("entity_type")
+  entityId   String?   @map("entity_id") @db.Uuid
+  readAt     DateTime? @map("read_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [companyId, userId], references: [companyId, id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt(sort: Desc)], map: "notifications_unread_idx")
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId  String   @map("company_id") @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String
+  entityType String?  @map("entity_type")
+  entityId   String?  @map("entity_id") @db.Uuid
+  details    Json     @default("{}")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  actor   User?   @relation(fields: [companyId, actorId], references: [companyId, id], onDelete: SetNull)
+
+  @@index([companyId, createdAt(sort: Desc)], map: "audit_logs_company_idx")
+  @@map("audit_logs")
 }
